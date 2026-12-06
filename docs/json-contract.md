@@ -16,9 +16,19 @@ This document defines the stable, machine-readable JSON conventions used by Code
 | `worker-read --json` | Read worker logs (or tail logs) |
 | `worker-prune --json` | Remove completed or failed worker records/logs |
 | `dashboard --json` | Show task and agent dashboard |
+| `workspace-plan --json` | Inspect workspace launch and setup without writing files |
+| `workspace-boot --json` | Set up the workspace, optionally start the app, and write the local dashboard |
+| `assess --json` | Report readiness, setup gaps, and next actions |
+| `assess-tasks --json` | Add assessment gaps to the local task ledger |
+| `policy --json` | Show active workspace policy |
+| `policy-check --json write\|command <value>` | Report whether a path or command is allowed |
 | `doctor --json` | Check local setup and workflow files |
 | `readiness --json` | Report endpoint and product readiness |
-| `web --json` | Fetch a URL with size/time limits |
+| `web --json <url>` | Fetch a URL with size/time limits; success output is unversioned |
+
+For a `workspace-boot` invocation that does not start the app or open a browser,
+use `workspace-boot --json --no-start --no-open`. It still writes local setup
+files and the dashboard.
 
 ## General Rules
 
@@ -39,13 +49,17 @@ CodePark aims to make `--json` output safe for automation. Treat `version: 1` as
 
 ## Success Envelope
 
-Every current JSON-emitting command includes a top-level version:
+Versioned success responses include a top-level version:
 
 ```json
 { "version": 1 }
 ```
 
 Commands then add their own payload fields (for example, `tasks`, `workers`, or task metadata fields like `id` and `title`).
+
+`web --json` is the exception: its success object contains `url`, `status`,
+`headers`, `bodyText`, and `truncated`, with no top-level `version`. CLI errors
+from `web --json` still use the versioned error envelope below.
 
 ## Error Envelope
 

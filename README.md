@@ -30,6 +30,8 @@ as described in [SECURITY.md](SECURITY.md), not through public issues.
 
 ## Install Locally
 
+Use Node.js 18.17 or newer.
+
 ```bash
 cd /path/to/codepark
 node ./bin/codepark.js install-local --force
@@ -38,7 +40,8 @@ node ./bin/codepark.js install-local --force
 This installs or updates the local `codepark` command, writes the workspace
 profile and inferred hooks, and creates the platform launcher (`CodePark.command`
 on macOS/Linux or `CodePark.cmd` on Windows) for secure local
-workspace boot.
+workspace boot. If the installed command is not found, add the reported
+command directory to your `PATH` or set it with `install-local --bin-dir <path>`.
 
 Then run:
 
@@ -74,8 +77,9 @@ If the workspace has a Compose file, start it as a managed worker:
 codepark compose-start --detached
 ```
 
-`compose-start` is intentionally skipped for workspaces without
-`compose.yaml`, `compose.yml`, `docker-compose.yaml`, or `docker-compose.yml`.
+`compose-start` requires a Compose-capable Podman or Docker installation and
+one of `compose.yaml`, `compose.yml`, `docker-compose.yaml`, or `docker-compose.yml`
+in the workspace. It reports an error if either requirement is missing.
 
 ## Configure
 
@@ -102,11 +106,13 @@ codepark --provider openai
 codepark --provider openrouter
 codepark --provider codex
 codepark --provider ollama
+codepark --provider local
 ```
 
 `codex` uses your already-authenticated local Codex CLI login and does not
 store an API key in CodePark. During long `ask`, interactive, and background
-agent Codex runs, CodePark prints progress heartbeats every 15 seconds; set
+agent Codex runs, CodePark emits progress heartbeats every 15 seconds (in the
+worker log for background agents). Set
 `CODEPARK_CODEX_PROGRESS_INTERVAL_MS` to tune that interval, or to `0` to
 disable it.
 
@@ -122,19 +128,23 @@ export CODEPARK_MODEL="your-local-model"
 export CODEPARK_API_KEY="local"
 ```
 
-For fully local operation, disable web and MCP features and require a local
-model endpoint:
+To disable CodePark's web and MCP features and require a local model endpoint
+or the local Codex CLI, use local-only mode:
 
 ```bash
 codepark --local-only --provider codex
 CODEPARK_LOCAL_ONLY=1 codepark --provider ollama
 ```
 
-Local-only mode accepts `codex://...` and `http(s)://localhost` base URLs.
+Local-only mode accepts `codex://...` and HTTP(S) base URLs on `localhost`,
+`127.0.0.1`, or `[::1]`. It checks how CodePark connects to the provider;
+it does not make an external program such as the Codex CLI run offline.
 
 For the safer local testing posture, use secure mode. It implies local-only
-mode, refuses `--yes`, runs the Codex CLI backend with a read-only sandbox, and
-keeps CodePark-managed actions behind explicit confirmation prompts:
+mode and refuses `--yes` auto-approval. When you use the Codex provider, secure
+mode runs foreground model calls in a read-only Codex sandbox. This does not
+apply to background agents started by `agent-start`, `/agent-start`, or
+`start_agent_worker`, which start with Codex's workspace-write sandbox:
 
 ```bash
 codepark --secure --provider codex
@@ -164,7 +174,8 @@ credential-like values are redacted.
 codepark                 Start interactive mode
 codepark ask "prompt"    Run one prompt and exit
 codepark resume [name]   Resume latest or named saved session
-codepark launch          Open secure workspace boot in a visible macOS Terminal window
+codepark launch [--interactive]
+                          Open secure workspace boot in a visible macOS Terminal window
 codepark onboard         Run first-run setup with Codex as the no-key default
 codepark install-local   Install/update CLI, profile, hooks, and launcher
 codepark config          Show resolved config with the key masked
@@ -182,20 +193,27 @@ codepark workspace-plan [--json]
 codepark workspace-boot [--no-start] [--no-open] [--id id] [--json]
                           Initialize local harness, start app, and write dashboard
 codepark assess [--json] Summarize readiness, gaps, and next actions
-codepark assess-tasks [--json]
+codepark assess-tasks [--force] [--json]
                           Write assessment gaps into local tasks
 codepark profile         Show .codepark/profile.json if present
 codepark profile-init    Write inferred hooks, runtime, and scoped policy
-codepark policy          Show active workspace policy
-codepark policy-check write|command <value>
+codepark policy [--json]  Show active workspace policy
+codepark policy-check [--json] write|command <value>
                           Test a workspace policy decision
 codepark policy-presets  List workspace policy presets
 codepark policy-preset <name>
                           Apply a workspace policy preset
 codepark container-runtime
                           Detect Podman/Docker support for this workspace
-codepark compose-start   Start Podman/Docker Compose as a managed worker
+codepark compose-start [--detached] [--id id]
+                          Start Podman/Docker Compose as a managed worker
 codepark compose-stop    Run Podman/Docker Compose down
+codepark web [--json] [flags] <url>
+                          Fetch a URL with size/time limits
+codepark image-info <path>
+                          Show basic local image metadata
+codepark notebook [--include-outputs] [--max-bytes n] [--max-cells n] <path>
+                          Render a compact Jupyter notebook summary
 codepark skill-pack <id> <file>
                           Package a local skill as shareable JSON
 codepark skill-install <file> [id]
@@ -248,7 +266,7 @@ codepark --provider openai
 
 ## Structured JSON Output
 
-Some commands support `--json` for machine-readable output (tasks, workers, dashboard, doctor, and task mutations). Successful JSON responses are a single JSON object and include a top-level `version` (currently `1`).
+Supported commands emit a single JSON object with `--json`. Successful responses carry a top-level `version: 1`, except for `web --json`, which has an unversioned success payload.
 
 When `--json` is present and a command fails, CodePark prints a single JSON error object to stdout and exits nonzero:
 
@@ -262,25 +280,8 @@ Exit code conventions:
 - `2`: usage/validation errors (for example `EARGS`, `EFLAGS`, `EJSON`, `ESHELL`)
 - `1`: all other errors
 
-Commands that support `--json`:
-
-| Command | Description |
-| --- | --- |
-| `tasks --json` | List local work items |
-| `task-show --json` | Show a single work item (full metadata) |
-| `task-add --json` | Add a local work item |
-| `task-update --json` | Update a local work item |
-| `task-done --json` | Mark a local work item done |
-| `task-open --json` | Reopen a local work item |
-| `workers --json` | List background workers |
-| `worker-read --json` | Read worker logs (or tail logs) |
-| `worker-prune --json` | Remove completed or failed worker records/logs |
-| `dashboard --json` | Show task and agent dashboard |
-| `doctor --json` | Check local setup and workflow files |
-| `readiness --json` | Report endpoint and product readiness |
-| `web --json` | Fetch a URL with size/time limits |
-
-The full contract (including stable error codes) is documented in [docs/json-contract.md](docs/json-contract.md).
+See the [JSON contract](docs/json-contract.md) for the supported commands and
+stable error codes.
 
 Inside interactive mode:
 
@@ -298,6 +299,9 @@ Inside interactive mode:
 /scripts
 /find <glob> [path]
 /grep <text> [path]
+/web [--json] [flags] <url>
+/image-info <path>
+/notebook [--include-outputs] [--max-bytes n] [--max-cells n] <path>
 /code-index [query]
 /run <script>
 /quality-gate
@@ -334,9 +338,13 @@ Inside interactive mode:
 /workspace-plan [--json]
 /workspace-boot [--no-start] [--no-open] [--id id] [--json]
 /assess [--json]
-/assess-tasks [--json]
+/assess-tasks [--force] [--json]
 /profile
 /profile-init [--force]
+/policy [--json]
+/policy-check [--json] write|command <value>
+/policy-presets
+/policy-preset <name> [--force]
 /container-runtime
 /compose-start [--detached] [--id id]
 /compose-stop
@@ -366,7 +374,7 @@ Inside interactive mode:
 - File writes, replacements, one-shot shell commands, and persistent shell session actions ask for confirmation.
 - Patch application uses `git apply --check` before applying unified diffs.
 - `/quality-gate` and `quality_gate` run project package scripts with approval, preferring `verify` and otherwise running available `check`, `lint`, `typecheck`, and `test` scripts.
-- `codepark install-local` installs or updates the local command symlink, workspace profile, inferred hooks, and secure clickable launcher in one idempotent local setup flow.
+- `codepark install-local` installs or updates the local command (a symlink on macOS/Linux or a `.cmd` wrapper on Windows), workspace profile, inferred hooks, and secure clickable launcher in one idempotent local setup flow.
 - `codepark launch` opens a visible macOS Terminal window and runs secure `workspace-boot` for the current workspace. Add `--interactive` when you explicitly want the older interactive prompt instead of the boot harness.
 - `codepark workspace-plan`, `/workspace-plan`, and `workspace_plan` inspect the current app without writing files: detected app type, launch command, inferred hooks, profile and launcher status, container files, missing setup pieces, and the next local commands to run.
 - `codepark workspace-boot`, `/workspace-boot`, and `workspace_boot` turn that plan into local action: create missing profile/hooks/launcher files, optionally start the detected app as a managed worker, and write `.codepark/dashboard.html`. Use `--no-start` or `start: false` to skip app launch; use `--no-open` in CLI/slash mode to skip opening the browser. The model tool requires approval.
@@ -398,7 +406,7 @@ Inside interactive mode:
 - Workspace paths are confined under the active workspace directory.
 - Obvious destructive shell commands are blocked.
 - Persistent shell sessions preserve cwd and environment across approved commands, with `/shell-read` and `/shell-stop` for output and cleanup. CodePark also stops live sessions on CLI exit.
-- Git commands are read-only.
+- The Git inspection tools (summary, status, and diff) are read-only.
 - MCP support reads user-trusted `~/.codepark/mcp.json` and untrusted workspace `.codepark.mcp.json` files, launches configured stdio servers, lists tools with `/mcp`, calls tools with `/mcp-call`, and exposes MCP calls to model tool use. Workspace servers require approval before launch, and every MCP tool call requires approval.
 - Sessions auto-save to `~/.codepark/sessions`; use `codepark resume` or `/resume` to continue work.
 - `/tokens` shows estimated context usage, and `/compact` summarizes older history while preserving recent messages.
